@@ -16,12 +16,14 @@ class MqttConfig {
   static String _validatedLogsTopic = 'prosthesis/logs/validated';
   static String _powerFeedbackValidatedTopic = 'prosthesis/actions/feedback/validated';
   static String _collectsTopic = 'prosthesis/collects';
+  static String _collectsValidatedTopic = 'prosthesis/collects/validated';
   static int _qos = 1;
   static String _clientId = 'prosthesis-mobile-controller';
   static Duration _connectionTimeout = const Duration(seconds: 15);
   static Duration _reconnectInterval = const Duration(seconds: 5);
   static int _maxReconnectAttempts = 10;
   static Duration _powerFeedbackTimeout = const Duration(seconds: 10);
+  static Duration _collectFeedbackTimeout = const Duration(seconds: 10);
 
   static String get environment => _environment;
   static String get host => _host;
@@ -33,12 +35,14 @@ class MqttConfig {
   static String get validatedLogsTopic => _validatedLogsTopic;
   static String get powerFeedbackValidatedTopic => _powerFeedbackValidatedTopic;
   static String get collectsTopic => _collectsTopic;
+  static String get collectsValidatedTopic => _collectsValidatedTopic;
   static int get qos => _qos;
   static String get clientId => _clientId;
   static Duration get connectionTimeout => _connectionTimeout;
   static Duration get reconnectInterval => _reconnectInterval;
   static int get maxReconnectAttempts => _maxReconnectAttempts;
   static Duration get powerFeedbackTimeout => _powerFeedbackTimeout;
+  static Duration get collectFeedbackTimeout => _collectFeedbackTimeout;
 
   static Future<void> load({String? environment}) async {
     final selectedEnvironment = (environment ?? const String.fromEnvironment('APP_ENV', defaultValue: 'dev')).trim();
@@ -72,6 +76,7 @@ class MqttConfig {
       fallback: _powerFeedbackValidatedTopic,
     );
     _collectsTopic = readString(decoded, 'collectsTopic', fallback: _collectsTopic);
+    _collectsValidatedTopic = readString(decoded, 'collectsValidatedTopic', fallback: _collectsValidatedTopic);
     _qos = readInt(decoded, 'qos', fallback: _qos);
     _clientId = readString(decoded, 'clientId', fallback: _clientId);
     _connectionTimeout = Duration(
@@ -83,6 +88,9 @@ class MqttConfig {
     _maxReconnectAttempts = readInt(decoded, 'maxReconnectAttempts', fallback: _maxReconnectAttempts);
     _powerFeedbackTimeout = Duration(
       seconds: readInt(decoded, 'powerFeedbackTimeoutSeconds', fallback: _powerFeedbackTimeout.inSeconds),
+    );
+    _collectFeedbackTimeout = Duration(
+      seconds: readInt(decoded, 'collectFeedbackTimeoutSeconds', fallback: _collectFeedbackTimeout.inSeconds),
     );
   }
 }

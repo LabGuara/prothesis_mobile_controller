@@ -6,10 +6,12 @@
   "validatedLogsTopic": "prosthesis/logs/validated",
   "powerFeedbackValidatedTopic": "prosthesis/actions/feedback/validated",
   "collectsTopic": "prosthesis/collects",
+  "collectsValidatedTopic": "prosthesis/collects/validated",
   "qos": 1,
   "clientId": "prosthesis-mobile-controller-dev",
   "connectionTimeoutSeconds": 15,
   "reconnectIntervalSeconds": 5,
   "maxReconnectAttempts": 10,
-  "powerFeedbackTimeoutSeconds": 10
+  "powerFeedbackTimeoutSeconds": 10,
+  "collectFeedbackTimeoutSeconds": 10
 }

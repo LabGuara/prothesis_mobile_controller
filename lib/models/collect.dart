@@ -47,8 +47,6 @@ class Collect {
   Collect({required this.id, required this.volunteer, required this.startedAt, this.finishedAt, List<CollectRun>? runs})
     : runs = runs ?? [];
 
-  Collect.create(this.volunteer) : id = const Uuid().v4(), startedAt = DateTime.now().toUtc(), runs = [];
-
   bool get isActive => finishedAt == null;
 
   factory Collect.fromMap(Map<String, dynamic> map) {

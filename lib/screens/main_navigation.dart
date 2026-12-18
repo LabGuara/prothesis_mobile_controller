@@ -18,7 +18,7 @@ class MainNavigation extends StatefulWidget {
 class _MainNavigationState extends State<MainNavigation> {
   int _currentIndex = 0;
 
-  final _mqttService = MqttService(subscribeToPowerFeedback: true);
+  final _mqttService = MqttService(subscribeToPowerFeedback: true, subscribeToCollectFeedback: true);
 
   @override
   void dispose() {

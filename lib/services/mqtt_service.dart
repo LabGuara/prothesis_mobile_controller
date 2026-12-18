@@ -6,21 +6,29 @@ import 'package:mqtt_client/mqtt_server_client.dart';
 import '../config/mqtt_config.dart';
 import '../models/action_command.dart';
 import '../models/collect.dart';
+import '../models/collect_feedback.dart';
 import '../models/power_feedback.dart';
 
 class MqttService {
-  MqttService({bool subscribeToValidatedLogs = false, bool subscribeToPowerFeedback = false})
-    : _subscribeToValidatedLogs = subscribeToValidatedLogs,
-      _subscribeToPowerFeedback = subscribeToPowerFeedback;
+  MqttService({
+    bool subscribeToValidatedLogs = false,
+    bool subscribeToPowerFeedback = false,
+    bool subscribeToCollectFeedback = false,
+  }) : _subscribeToValidatedLogs = subscribeToValidatedLogs,
+       _subscribeToPowerFeedback = subscribeToPowerFeedback,
+       _subscribeToCollectFeedback = subscribeToCollectFeedback;
 
   final bool _subscribeToValidatedLogs;
 
   final bool _subscribeToPowerFeedback;
 
+  final bool _subscribeToCollectFeedback;
+
   MqttServerClient? _client;
   final _connectionStatusController = StreamController<bool>.broadcast();
   final _validatedLogsController = StreamController<String>.broadcast();
   final _powerFeedbackController = StreamController<PowerFeedback>.broadcast();
+  final _collectFeedbackController = StreamController<CollectFeedback>.broadcast();
   StreamSubscription<List<MqttReceivedMessage<MqttMessage>>>? _updatesSub;
   final String _runtimeClientId = '${MqttConfig.clientId}-${DateTime.now().millisecondsSinceEpoch}';
 
@@ -35,6 +43,8 @@ class MqttService {
   Stream<String> get validatedLogsStream => _validatedLogsController.stream;
 
   Stream<PowerFeedback> get powerFeedbackStream => _powerFeedbackController.stream;
+
+  Stream<CollectFeedback> get collectFeedbackStream => _collectFeedbackController.stream;
 
   bool get isConnected => _isConnected;
 
@@ -136,7 +146,7 @@ class MqttService {
 
   void _subscribeTopics() {
     final client = _client;
-    if (client == null || (!_subscribeToValidatedLogs && !_subscribeToPowerFeedback)) {
+    if (client == null || (!_subscribeToValidatedLogs && !_subscribeToPowerFeedback && !_subscribeToCollectFeedback)) {
       return;
     }
 
@@ -146,6 +156,9 @@ class MqttService {
     if (_subscribeToPowerFeedback) {
       client.subscribe(MqttConfig.powerFeedbackValidatedTopic, MqttQos.atLeastOnce);
     }
+    if (_subscribeToCollectFeedback) {
+      client.subscribe(MqttConfig.collectsValidatedTopic, MqttQos.atLeastOnce);
+    }
 
     _updatesSub?.cancel();
     _updatesSub = client.updates?.listen(_onMessages);
@@ -154,7 +167,9 @@ class MqttService {
   void _onMessages(List<MqttReceivedMessage<MqttMessage>> messages) {
     for (final received in messages) {
       final topic = received.topic;
-      if (topic != MqttConfig.validatedLogsTopic && topic != MqttConfig.powerFeedbackValidatedTopic) {
+      if (topic != MqttConfig.validatedLogsTopic &&
+          topic != MqttConfig.powerFeedbackValidatedTopic &&
+          topic != MqttConfig.collectsValidatedTopic) {
         continue;
       }
       final publishMessage = received.payload as MqttPublishMessage;
@@ -163,6 +178,19 @@ class MqttService {
       if (topic == MqttConfig.validatedLogsTopic) {
         if (!_validatedLogsController.isClosed) {
           _validatedLogsController.add(payload);
+        }
+        continue;
+      }
+
+      if (topic == MqttConfig.collectsValidatedTopic) {
+        final collectFeedback = CollectFeedback.tryParse(payload);
+        if (collectFeedback == null) {
+          debugPrint('Dropped malformed collect feedback: $payload');
+          continue;
+        }
+        debugPrint('Collect feedback: $collectFeedback');
+        if (!_collectFeedbackController.isClosed) {
+          _collectFeedbackController.add(collectFeedback);
         }
         continue;
       }
@@ -230,6 +258,7 @@ class MqttService {
     _connectionStatusController.close();
     _validatedLogsController.close();
     _powerFeedbackController.close();
+    _collectFeedbackController.close();
     _isConnected = false;
   }
 }

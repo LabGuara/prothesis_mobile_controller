@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
 
+import '../config/mqtt_config.dart';
 import '../models/collect.dart';
+import '../models/collect_feedback.dart';
 import '../services/collect_store.dart';
 import '../services/mqtt_service.dart';
 import '../theme/gait_mode_styles.dart';
@@ -20,20 +25,11 @@ class CollectsScreen extends StatelessWidget {
   static final DateFormat _timeFormat = DateFormat('HH:mm:ss');
 
   Future<void> _createCollect(BuildContext context) async {
-    final volunteer = await showDialog<String>(context: context, builder: (_) => const _NewCollectDialog());
-    if (volunteer == null) {
-      return;
-    }
-
-    final collect = Collect.create(volunteer);
-    try {
-      await mqttService.publishCollectStart(collect);
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Failed to start the collect: $e'), backgroundColor: Colors.red));
-      }
+    final collect = await showDialog<Collect>(
+      context: context,
+      builder: (_) => _NewCollectDialog(mqttService: mqttService),
+    );
+    if (collect == null) {
       return;
     }
     collectStore.start(collect);
@@ -353,7 +349,9 @@ class CollectsScreen extends StatelessWidget {
 }
 
 class _NewCollectDialog extends StatefulWidget {
-  const _NewCollectDialog();
+  const _NewCollectDialog({required this.mqttService});
+
+  final MqttService mqttService;
 
   @override
   State<_NewCollectDialog> createState() => _NewCollectDialogState();
@@ -362,58 +360,153 @@ class _NewCollectDialog extends StatefulWidget {
 class _NewCollectDialogState extends State<_NewCollectDialog> {
   final _controller = TextEditingController();
 
+  final _collectId = const Uuid().v4();
+
+  StreamSubscription<CollectFeedback>? _feedbackSub;
+  Timer? _feedbackTimer;
+
+  Collect? _pendingCollect;
+  String? _error;
+
   String get _volunteer => _controller.text.trim();
+
+  bool get _isWaiting => _pendingCollect != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _feedbackSub = widget.mqttService.collectFeedbackStream.listen(_onFeedback);
+  }
 
   @override
   void dispose() {
+    _feedbackTimer?.cancel();
+    _feedbackSub?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
-  void _submit() {
-    if (_volunteer.isNotEmpty) {
-      Navigator.pop(context, _volunteer);
+  Future<void> _submit() async {
+    if (_volunteer.isEmpty || _isWaiting) {
+      return;
     }
+
+    final collect = Collect(id: _collectId, volunteer: _volunteer, startedAt: DateTime.now().toUtc());
+    setState(() {
+      _pendingCollect = collect;
+      _error = null;
+    });
+    _feedbackTimer = Timer(MqttConfig.collectFeedbackTimeout, _onFeedbackTimeout);
+
+    try {
+      await widget.mqttService.publishCollectStart(collect);
+    } catch (e) {
+      _stopWaiting('Failed to start the collect: $e');
+    }
+  }
+
+  void _onFeedback(CollectFeedback feedback) {
+    final collect = _pendingCollect;
+    if (collect == null || feedback.collectId != collect.id) {
+      return;
+    }
+    _feedbackTimer?.cancel();
+    _feedbackTimer = null;
+    _pendingCollect = null;
+    Navigator.pop(context, collect);
+  }
+
+  void _onFeedbackTimeout() {
+    _stopWaiting(
+      'No confirmation from the orchestrator - the collect was not started. '
+      'Check the connection and try again.',
+    );
+  }
+
+  void _stopWaiting(String error) {
+    _feedbackTimer?.cancel();
+    _feedbackTimer = null;
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _pendingCollect = null;
+      _error = error;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: const Color(0xFF1E293B),
-      titleTextStyle: _dialogTitleStyle,
-      title: const Text('New collect'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        textCapitalization: TextCapitalization.words,
-        textInputAction: TextInputAction.done,
-        onChanged: (_) => setState(() {}),
-        onSubmitted: (_) => _submit(),
-        cursorColor: const Color(0xFF14B8A6),
-        style: const TextStyle(color: Colors.white),
-        decoration: const InputDecoration(
-          labelText: 'Volunteer name',
-          labelStyle: TextStyle(color: Color(0xFF94A3B8)),
-          floatingLabelStyle: TextStyle(color: Color(0xFF14B8A6)),
-          enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF475569))),
-          focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF14B8A6), width: 2)),
+    final error = _error;
+
+    return PopScope(
+      canPop: !_isWaiting,
+      child: AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        titleTextStyle: _dialogTitleStyle,
+        title: const Text('New collect'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _controller,
+              enabled: !_isWaiting,
+              autofocus: true,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _submit(),
+              cursorColor: const Color(0xFF14B8A6),
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(
+                labelText: 'Volunteer name',
+                labelStyle: TextStyle(color: Color(0xFF94A3B8)),
+                floatingLabelStyle: TextStyle(color: Color(0xFF14B8A6)),
+                enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF475569))),
+                disabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF334155))),
+                focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFF14B8A6), width: 2)),
+              ),
+            ),
+            if (_isWaiting) ...[
+              const SizedBox(height: 20),
+              const Row(
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF14B8A6)),
+                  ),
+                  SizedBox(width: 12),
+                  Expanded(child: Text('Waiting for the orchestrator to confirm...', style: _dialogContentStyle)),
+                ],
+              ),
+            ],
+            if (error != null) ...[
+              const SizedBox(height: 20),
+              Text(error, style: const TextStyle(color: Color(0xFFEF4444), fontSize: 13, height: 1.4)),
+            ],
+          ],
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          style: TextButton.styleFrom(foregroundColor: const Color(0xFF94A3B8)),
-          child: const Text('Cancel'),
-        ),
-        TextButton(
-          onPressed: _volunteer.isEmpty ? null : _submit,
-          style: TextButton.styleFrom(
-            foregroundColor: const Color(0xFF14B8A6),
-            disabledForegroundColor: const Color(0xFF475569),
+        actions: [
+          TextButton(
+            onPressed: _isWaiting ? null : () => Navigator.pop(context),
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF94A3B8),
+              disabledForegroundColor: const Color(0xFF475569),
+            ),
+            child: const Text('Cancel'),
           ),
-          child: const Text('Create'),
-        ),
-      ],
+          TextButton(
+            onPressed: _volunteer.isEmpty || _isWaiting ? null : _submit,
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF14B8A6),
+              disabledForegroundColor: const Color(0xFF475569),
+            ),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
     );
   }
 }
